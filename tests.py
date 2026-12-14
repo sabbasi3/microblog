@@ -1,25 +1,42 @@
 from config import Config
-import os
+from contextlib import closing
+import sqlite3
+import tempfile
 from datetime import datetime, timezone, timedelta
 import unittest
+from unittest.mock import Mock, patch
+from sqlalchemy.engine import make_url
 from app import create_app, db
 from app.models import User, Post
 
 class TestConfig(Config):
     TESTING = True
-    DATABASE_URL = 'sqlite://' # SQLALCHEMY_DATABASE_URI
+    SQLALCHEMY_DATABASE_URI = 'sqlite://'
+    ELASTICSEARCH_URL = None
+
+
+def require_in_memory_database(engine):
+    url = engine.url
+    if url.get_backend_name() != 'sqlite' or url.database not in (
+            None, '', ':memory:'):
+        raise RuntimeError('Refusing schema operations outside in-memory SQLite')
+
 
 class UserModelCase(unittest.TestCase):
     def setUp(self):
         self.app = create_app(TestConfig)
         self.app_context = self.app.app_context()
         self.app_context.push()
+        self.addCleanup(self.app_context.pop)
+        self.addCleanup(db.engine.dispose)
+        self.addCleanup(db.session.remove)
+        require_in_memory_database(db.engine)
         db.create_all()
 
     def tearDown(self):
         db.session.remove()
+        require_in_memory_database(db.engine)
         db.drop_all()
-        self.app_context.pop()
 
     def test_password_hashing(self):
         u = User(username='susan', email='susan@example.com')
@@ -97,6 +114,73 @@ class UserModelCase(unittest.TestCase):
         self.assertEqual(f2, [p2, p3])
         self.assertEqual(f3, [p3, p4])
         self.assertEqual(f4, [p4])
+
+
+class DatabaseIsolationCase(unittest.TestCase):
+    def test_isolated_engine_preserves_inherited_application_database(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = directory + '/application.db'
+            with closing(sqlite3.connect(path)) as connection, connection:
+                connection.execute('CREATE TABLE sentinel (value TEXT)')
+                connection.execute("INSERT INTO sentinel VALUES ('keep me')")
+            try:
+                with patch.object(Config, 'SQLALCHEMY_DATABASE_URI',
+                                  'sqlite:///' + path):
+                    app = create_app(TestConfig)
+                with app.app_context():
+                    self.assertIsNone(app.elasticsearch)
+                    require_in_memory_database(db.engine)
+                    self.assertIn(db.engine.url.database, (None, '', ':memory:'))
+                    with patch('app.Elasticsearch') as elasticsearch:
+                        db.create_all()
+                        user = User(username='isolated',
+                                    email='isolated@example.com')
+                        db.session.add(user)
+                        db.session.add(Post(body='isolated post', author=user))
+                        db.session.commit()
+                        db.session.remove()
+                        db.drop_all()
+                        elasticsearch.assert_not_called()
+                    db.engine.dispose()
+                with closing(sqlite3.connect(path)) as connection:
+                    self.assertEqual(
+                        connection.execute('SELECT * FROM sentinel').fetchall(),
+                        [('keep me',)])
+                    self.assertEqual(connection.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    ).fetchall(), [('sentinel',)])
+            finally:
+                connection.close()
+
+    def test_guard_rejects_file_and_remote_databases(self):
+        for uri in ('sqlite:///application.db', 'postgresql://localhost/app'):
+            with self.subTest(uri=uri), self.assertRaises(RuntimeError):
+                require_in_memory_database(Mock(url=make_url(uri)))
+
+    def test_rejected_fixture_never_creates_or_drops_schema(self):
+        with tempfile.TemporaryDirectory() as directory:
+            class UnsafeConfig(TestConfig):
+                SQLALCHEMY_DATABASE_URI = 'sqlite:///' + directory + '/unsafe.db'
+
+            app = create_app(UnsafeConfig)
+            with app.app_context():
+                engine = db.engine
+            try:
+                with patch(__name__ + '.create_app', return_value=app), \
+                        patch.object(db, 'create_all') as create, \
+                        patch.object(db, 'drop_all') as drop:
+                    result = unittest.TestResult()
+                    UserModelCase('test_avatar').run(result)
+                    self.assertEqual(len(result.errors), 1)
+                    self.assertIn('Refusing schema operations',
+                                  result.errors[0][1])
+                    create.assert_not_called()
+                    drop.assert_not_called()
+                    with app.app_context(), self.assertRaises(RuntimeError):
+                        UserModelCase('test_avatar').tearDown()
+                    drop.assert_not_called()
+            finally:
+                engine.dispose()
 
 
 if __name__ == '__main__':
