@@ -8,8 +8,11 @@ from datetime import datetime, timezone, timedelta
 import unittest
 from unittest.mock import Mock, patch
 from sqlalchemy.engine import make_url
+from sqlalchemy.orm import Session
 from langdetect import LangDetectException
 from flask import g
+from flask_babel import force_locale
+from babel.support import Translations
 from app import create_app, db
 from app.models import User, Post
 
@@ -277,6 +280,239 @@ class PostManagementCase(DatabaseTestCase):
                 self.assertIn(b'CSRF', response.data)
                 self.assertNotIn(b'Your post has been deleted.', response.data)
                 self.assertIsNotNone(db.session.get(Post, self.post_id))
+
+    def test_owner_controls_and_fresh_content_on_all_post_surfaces(self):
+        self.owner.follow(self.other)
+        db.session.commit()
+        other_id = self.other_post.id
+        surfaces = (
+            ('/index', [self.post_id, other_id]),
+            ('/explore', [self.post_id, other_id]),
+            ('/user/owner', [self.post_id]),
+            ('/user/other', [other_id]),
+            ('/search?q=post', [self.post_id, other_id]),
+        )
+        with patch.object(User, 'get_task_in_progress', return_value=None), \
+                patch('app.models.query_index',
+                      return_value=([self.post_id, other_id], 2)):
+            for url, ids in surfaces:
+                with self.subTest(url=url):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    for post_id in ids:
+                        self.assertIn(f'id="post{post_id}"'.encode(),
+                                      response.data)
+                    for action in ('edit', 'delete'):
+                        link = f'href="/post/{self.post_id}/{action}"'.encode()
+                        if self.post_id in ids:
+                            self.assertIn(link, response.data)
+                        else:
+                            self.assertNotIn(link, response.data)
+                        self.assertNotIn(
+                            f'href="/post/{other_id}/{action}"'.encode(),
+                            response.data)
+
+            token = self.csrf_token(self.edit_url)
+            with patch('app.main.routes.detect', return_value='es'):
+                self.client.post(self.edit_url, data={
+                    'post': 'Updated content', 'csrf_token': token})
+            for url, ids in surfaces:
+                if self.post_id in ids:
+                    response = self.client.get(url)
+                    self.assertIn(b'Updated content', response.data)
+                    self.assertNotIn(b'Original post', response.data)
+                    self.assertIn(
+                        f'id="translation{self.post_id}"'.encode(),
+                        response.data)
+
+            token = self.csrf_token(self.edit_url)
+            with patch('app.main.routes.detect', return_value='en'):
+                self.client.post(self.edit_url, data={
+                    'post': 'Updated English', 'csrf_token': token})
+            response = self.client.get('/explore')
+            self.assertNotIn(f'id="translation{self.post_id}"'.encode(),
+                             response.data)
+            token = self.csrf_token(self.delete_url)
+            self.client.post(self.delete_url, data={'csrf_token': token})
+            for url, _ in surfaces:
+                response = self.client.get(url)
+                self.assertEqual(response.status_code, 200)
+                self.assertNotIn(f'id="post{self.post_id}"'.encode(),
+                                 response.data)
+                self.assertNotIn(b'Updated English', response.data)
+
+    def test_management_pages_escape_post_html(self):
+        self.post.body = '<script>alert("post")</script>'
+        db.session.commit()
+        for url in (self.edit_url, self.delete_url):
+            with self.subTest(url=url):
+                response = self.client.get(url)
+                self.assertNotIn(b'<script>alert("post")</script>', response.data)
+                self.assertIn(b'&lt;script&gt;', response.data)
+
+    def test_search_hooks_update_and_remove_the_same_post(self):
+        token = self.csrf_token(self.edit_url)
+        updates = []
+        with patch('app.models.add_to_index', side_effect=lambda index, post:
+                   updates.append((index, post.id, post.body))) as add, \
+                patch('app.models.remove_from_index') as remove, \
+                patch('app.main.routes.detect', return_value='en'):
+            response = self.client.post(self.edit_url, data={
+                'post': 'Indexed replacement', 'csrf_token': token})
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(updates,
+                             [('post', self.post_id, 'Indexed replacement')])
+            add.assert_called_once()
+            remove.assert_not_called()
+            add.reset_mock()
+            token = self.csrf_token(self.delete_url)
+            response = self.client.post(self.delete_url,
+                                        data={'csrf_token': token})
+            self.assertEqual(response.status_code, 302)
+            add.assert_not_called()
+            remove.assert_called_once()
+            index, deleted = remove.call_args.args
+            self.assertEqual((index, deleted.id), ('post', self.post_id))
+
+    def test_rejected_mutations_do_not_touch_post_index(self):
+        with patch('app.models.add_to_index') as add, \
+                patch('app.models.remove_from_index') as remove:
+            for url in (self.edit_url, self.delete_url):
+                token = self.csrf_token(url)
+                if url == self.edit_url:
+                    self.client.post(url, data={'post': '', 'csrf_token': token})
+                self.client.post(url, data={'post': 'No token'})
+                self.login(self.other)
+                for method in ('get', 'post'):
+                    getattr(self.client, method)(url, data={'post': 'Forbidden'})
+                self.login(self.owner)
+            add.assert_not_called()
+            remove.assert_not_called()
+
+    def test_edit_index_failure_leaves_committed_change_without_success_flash(self):
+        token = self.csrf_token(self.edit_url)
+        with patch('app.models.add_to_index',
+                   side_effect=RuntimeError('index unavailable')), \
+                patch('app.main.routes.detect', return_value='en'), \
+                self.assertRaisesRegex(RuntimeError, 'index unavailable'):
+            self.client.post(self.edit_url, data={
+                'post': 'Committed before failure', 'csrf_token': token})
+        db.session.remove()
+        self.assertEqual(db.session.get(Post, self.post_id).body,
+                         'Committed before failure')
+        with self.client.session_transaction() as session:
+            self.assertNotIn('Your post has been updated.',
+                             str(session.get('_flashes', [])))
+
+    def test_delete_index_failure_leaves_committed_deletion_without_success_flash(self):
+        token = self.csrf_token(self.delete_url)
+        with patch('app.models.remove_from_index',
+                   side_effect=RuntimeError('index unavailable')), \
+                self.assertRaisesRegex(RuntimeError, 'index unavailable'):
+            self.client.post(self.delete_url, data={'csrf_token': token})
+        db.session.remove()
+        self.assertIsNone(db.session.get(Post, self.post_id))
+        with self.client.session_transaction() as session:
+            self.assertNotIn('Your post has been deleted.',
+                             str(session.get('_flashes', [])))
+
+    def test_edit_and_delete_preserve_following_order_and_counts(self):
+        self.owner.follow(self.other)
+        db.session.commit()
+        self.assertEqual(
+            [post.id for post in db.session.scalars(self.owner.following_posts())],
+            [self.other_post.id, self.post_id])
+        token = self.csrf_token(self.edit_url)
+        with patch('app.main.routes.detect', return_value='en'):
+            self.client.post(self.edit_url, data={
+                'post': 'Still the older post', 'csrf_token': token})
+        db.session.expire_all()
+        self.assertEqual(self.owner.posts_count(), 1)
+        self.assertEqual(
+            [post.id for post in db.session.scalars(self.owner.following_posts())],
+            [self.other_post.id, self.post_id])
+        token = self.csrf_token(self.delete_url)
+        self.client.post(self.delete_url, data={'csrf_token': token})
+        self.assertEqual(self.owner.posts_count(), 0)
+        self.assertEqual(
+            [post.id for post in db.session.scalars(self.owner.following_posts())],
+            [self.other_post.id])
+
+    def test_concurrent_edit_keeps_last_writers_body_and_language_together(self):
+        for body in ('Original post', 'English replacement'):
+            with self.subTest(body=body):
+                self.post.body = 'Original post'
+                self.post.language = 'en'
+                db.session.commit()
+                token = self.csrf_token(self.edit_url)
+
+                def concurrent_edit(text):
+                    with Session(db.engine) as session:
+                        post = session.get(Post, self.post_id)
+                        post.body = 'Una publicacion'
+                        post.language = 'es'
+                        session.commit()
+                    return 'en'
+
+                with patch('app.main.routes.detect',
+                           side_effect=concurrent_edit):
+                    response = self.client.post(self.edit_url, data={
+                        'post': body, 'csrf_token': token})
+                self.assertEqual(response.status_code, 302)
+                db.session.expire_all()
+                post = db.session.get(Post, self.post_id)
+                self.assertEqual((post.body, post.language), (body, 'en'))
+
+    def test_creation_keeps_validation_and_language_rules(self):
+        for body in ('', ' ', 'x' * 141):
+            with self.subTest(body=body):
+                token = self.csrf_token('/index')
+                response = self.client.post('/index', data={
+                    'post': body, 'csrf_token': token})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.owner.posts_count(), 1)
+        for body, language, failure in (
+                ('x', 'es', None), ('x' * 140, 'en', None),
+                ('123', '', LangDetectException(0, 'No features'))):
+            with self.subTest(length=len(body), failure=bool(failure)):
+                token = self.csrf_token('/index')
+                with patch('app.main.routes.detect', return_value=language,
+                           side_effect=failure):
+                    response = self.client.post('/index', data={
+                        'post': body, 'csrf_token': token})
+                self.assertEqual(response.status_code, 302)
+                newest = db.session.scalar(
+                    db.select(Post).order_by(Post.id.desc()))
+                self.assertEqual((newest.body, newest.language),
+                                 (body, language))
+
+    def test_post_management_copy_is_localized(self):
+        for locale in ('es', 'ur_PK'):
+            with self.subTest(locale=locale), force_locale(locale):
+                catalog = Translations.load('app/translations',
+                                            locales=[locale])
+                for url, messages in (
+                    (self.edit_url, ('Edit Post', 'Save', 'Cancel')),
+                    (self.delete_url, (
+                        'Delete Post', 'Delete', 'Cancel',
+                        'This will permanently delete your post. '
+                        'This cannot be undone.')),
+                    ('/explore', ('Edit', 'Delete')),
+                ):
+                    response = self.client.get(url)
+                    self.assertEqual(response.status_code, 200)
+                    text = unescape(response.get_data(as_text=True))
+                    for message in messages:
+                        translated = catalog.gettext(message)
+                        self.assertNotEqual(translated, message)
+                        self.assertIn(translated, text)
+                token = self.csrf_token(self.edit_url)
+                with patch('app.main.routes.detect', return_value='en'):
+                    self.client.post(self.edit_url, data={
+                        'post': 'Localized edit', 'csrf_token': token})
+                response = self.client.get('/explore')
+                self.assertIn(catalog.gettext('Your post has been updated.'),
+                              response.get_data(as_text=True))
 
 
 class DatabaseIsolationCase(unittest.TestCase):

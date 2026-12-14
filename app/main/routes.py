@@ -4,6 +4,7 @@ from flask import render_template, flash, redirect, url_for, request, g, \
 from flask_login import current_user, login_required
 from flask_babel import _, get_locale
 import sqlalchemy as sa
+from sqlalchemy.orm.attributes import flag_modified
 from langdetect import detect, LangDetectException
 from app import db
 from app.main.forms import EditProfileForm, EmptyForm, PostForm
@@ -69,6 +70,9 @@ def edit_post(post_id):
             language = ''
         post.body = form.post.data
         post.language = language
+        # Concurrent edits must not leave the body and language from different saves.
+        flag_modified(post, 'body')
+        flag_modified(post, 'language')
         db.session.commit()
         flash(_('Your post has been updated.'))
         return redirect(url_for('main.user', username=current_user.username))

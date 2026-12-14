@@ -15,6 +15,7 @@ prod2 is hosted on AWS Lightsail andis not running elasticsearch so the search b
 - User registration, login, and profile management
 - Password reset via email
 - Follow/unfollow users and see posts from followed users
+- Edit your own posts and confirm permanent deletion from Home, Explore, profiles, or search
 - Full-text search powered by Elasticsearch
 - Multilingual support (English, Spanish, Urdu)
 - Post translation using Microsoft Translator API
@@ -206,6 +207,37 @@ Run the unit tests with:
 ```sh
 python tests.py
 ```
+
+The test harness uses in-memory SQLite, disables Elasticsearch, and refuses
+schema creation/deletion on file-backed or remote engines. Regression tests
+verify that a disposable application database remains untouched. Route tests use
+real CSRF tokens and mock search hooks; Redis, email, and translation services
+are not required.
+
+To run only post-management tests:
+
+```sh
+python -m unittest tests.PostManagementCase
+```
+
+Post editing preserves the author and creation timestamp, refreshes the detected
+language, and accepts the same nonblank 1-140 character content as creation.
+Edit and Delete controls appear only on your posts; server-side ownership checks
+also protect both pages and submissions. Cancel leaves the post unchanged, and
+successful changes return to your profile. Concurrent edits use the last
+successful write, without edit history or an edited badge.
+
+Deletion is immediate and permanent after confirmation: there is no undo,
+retention, or audit trail. It removes the database row from feeds, profiles, and
+future exports, but cannot recall previously exported or emailed copies. No
+post-management API or database migration is included.
+
+Search updates use the existing ORM hooks **after** the database commits. If
+Elasticsearch fails, the error remains observable and no success message is
+shown, but the edit/deletion can already be committed while search remains stale.
+There is no automatic retry or atomic database/search transaction. Tests cover
+this failure with mocks; deployments using Elasticsearch should additionally
+smoke-test edits/deletions and search refresh against their live service.
 
 ---
 
