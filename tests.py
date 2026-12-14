@@ -1,11 +1,15 @@
 from config import Config
 from contextlib import closing
+from html import unescape
+import re
 import sqlite3
 import tempfile
 from datetime import datetime, timezone, timedelta
 import unittest
 from unittest.mock import Mock, patch
 from sqlalchemy.engine import make_url
+from langdetect import LangDetectException
+from flask import g
 from app import create_app, db
 from app.models import User, Post
 
@@ -22,7 +26,7 @@ def require_in_memory_database(engine):
         raise RuntimeError('Refusing schema operations outside in-memory SQLite')
 
 
-class UserModelCase(unittest.TestCase):
+class DatabaseTestCase(unittest.TestCase):
     def setUp(self):
         self.app = create_app(TestConfig)
         self.app_context = self.app.app_context()
@@ -38,6 +42,8 @@ class UserModelCase(unittest.TestCase):
         require_in_memory_database(db.engine)
         db.drop_all()
 
+
+class UserModelCase(DatabaseTestCase):
     def test_password_hashing(self):
         u = User(username='susan', email='susan@example.com')
         u.set_password('cat')
@@ -114,6 +120,123 @@ class UserModelCase(unittest.TestCase):
         self.assertEqual(f2, [p2, p3])
         self.assertEqual(f3, [p3, p4])
         self.assertEqual(f4, [p4])
+
+
+class PostManagementCase(DatabaseTestCase):
+    def setUp(self):
+        super().setUp()
+        self.owner = User(username='owner', email='owner@example.com')
+        self.other = User(username='other', email='other@example.com')
+        self.post = Post(body='Original post', author=self.owner, language='en',
+                         timestamp=datetime(2026, 1, 1))
+        self.other_post = Post(body='Another post', author=self.other,
+                               language='en')
+        db.session.add_all([self.owner, self.other, self.post, self.other_post])
+        db.session.commit()
+        self.post_id = self.post.id
+        self.edit_url = f'/post/{self.post_id}/edit'
+        self.client = self.app.test_client()
+        self.login(self.owner)
+
+    def login(self, user):
+        self.logout()
+        with self.client.session_transaction() as session:
+            session['_user_id'] = str(user.id)
+            session['_fresh'] = True
+
+    def logout(self):
+        with self.client.session_transaction() as session:
+            session.clear()
+        g.pop('_login_user', None)
+
+    def csrf_token(self, url):
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        match = re.search(r'name="csrf_token"[^>]*value="([^"]+)"',
+                          response.get_data(as_text=True))
+        self.assertIsNotNone(match)
+        return unescape(match.group(1))
+
+    def test_owner_edit_and_cancel(self):
+        response = self.client.get(self.edit_url)
+        self.assertIn(b'Original post</textarea>', response.data)
+        self.assertIn(b'value="Save"', response.data)
+        self.assertIn(b'href="/user/owner">Cancel</a>', response.data)
+        self.client.get('/explore')
+        self.assertEqual(db.session.get(Post, self.post_id).body, 'Original post')
+        original = (self.post.id, self.post.user_id, self.post.timestamp)
+        for body in ('x', 'x' * 140):
+            with self.subTest(length=len(body)):
+                token = self.csrf_token(self.edit_url)
+                with patch('app.main.routes.detect', return_value='es'):
+                    response = self.client.post(self.edit_url, data={
+                        'post': body, 'csrf_token': token,
+                        'user_id': self.other.id, 'timestamp': '2099-01-01',
+                        'id': self.other_post.id})
+                self.assertEqual(response.status_code, 302)
+                self.assertEqual(response.location, '/user/owner')
+                db.session.expire_all()
+                post = db.session.get(Post, self.post_id)
+                self.assertEqual((post.body, post.language), (body, 'es'))
+                self.assertEqual((post.id, post.user_id, post.timestamp),
+                                 original)
+
+    def test_invalid_edit_preserves_submitted_text_and_saved_post(self):
+        for body in ('', '   ', 'x' * 141):
+            with self.subTest(body=body):
+                token = self.csrf_token(self.edit_url)
+                response = self.client.post(self.edit_url, data={
+                    'post': body, 'csrf_token': token})
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(b'is-invalid', response.data)
+                self.assertIn(body + '</textarea>',
+                              response.get_data(as_text=True))
+                db.session.expire_all()
+                self.assertEqual(self.post.body, 'Original post')
+
+    def test_edit_csrf_errors_are_visible_and_do_not_mutate(self):
+        for token in (None, 'tampered'):
+            with self.subTest(token=token):
+                self.csrf_token(self.edit_url)
+                data = {'post': 'Changed post'}
+                if token is not None:
+                    data['csrf_token'] = token
+                response = self.client.post(self.edit_url, data=data)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(b'alert alert-danger', response.data)
+                self.assertIn(b'CSRF', response.data)
+                db.session.expire_all()
+                self.assertEqual(self.post.body, 'Original post')
+
+    def test_edit_language_detection_failure(self):
+        token = self.csrf_token(self.edit_url)
+        with patch('app.main.routes.detect',
+                   side_effect=LangDetectException(0, 'No features')):
+            response = self.client.post(self.edit_url, data={
+                'post': '123', 'csrf_token': token})
+        self.assertEqual(response.status_code, 302)
+        db.session.expire_all()
+        self.assertEqual((self.post.body, self.post.language), ('123', ''))
+
+    def test_edit_authorization_missing_posts_and_methods(self):
+        self.login(self.other)
+        for method in ('get', 'post'):
+            response = getattr(self.client, method)(self.edit_url,
+                                                    data={'post': 'Changed'})
+            self.assertEqual(response.status_code, 403)
+            self.assertNotIn(b'Original post', response.data)
+            self.assertEqual(getattr(self.client, method)(
+                '/post/999999/edit').status_code, 404)
+        self.logout()
+        for method in ('get', 'post'):
+            response = getattr(self.client, method)(self.edit_url,
+                                                    data={'post': 'Changed'})
+            self.assertEqual(response.status_code, 302)
+            self.assertIn('/auth/login', response.location)
+        self.login(self.owner)
+        self.assertEqual(self.client.put(self.edit_url).status_code, 405)
+        db.session.expire_all()
+        self.assertEqual(self.post.body, 'Original post')
 
 
 class DatabaseIsolationCase(unittest.TestCase):
