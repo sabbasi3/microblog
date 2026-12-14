@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+
+{% block content %}
+    <h1>{{ _('Delete Post') }}</h1>
+    <p>{{ post.body }}</p>
+    <p>{{ _('This will permanently delete your post. This cannot be undone.') }}</p>
+    <form method="post">
+        {{ form.hidden_tag() }}
+        {% for errors in form.errors.values() %}
+        {% for error in errors %}
+        <div class="alert alert-danger" role="alert">{{ error }}</div>
+        {% endfor %}
+        {% endfor %}
+        <button type="submit" class="btn btn-danger">{{ _('Delete') }}</button>
+        <a class="btn btn-secondary" href="{{ url_for('main.user', username=current_user.username) }}">{{ _('Cancel') }}</a>
+    </form>
+{% endblock %}
