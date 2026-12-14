@@ -7,7 +7,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: PROJECT VERSION\n"
 "Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
-"POT-Creation-Date: 2025-05-28 15:58-0500\n"
+"POT-Creation-Date: 2026-12-14 17:18-0600\n"
 "PO-Revision-Date: 2025-05-14 23:51-0500\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language: ur_PK\n"
@@ -46,7 +46,7 @@ msgstr ""
 msgid "Remember Me"
 msgstr ""
 
-#: app/auth/forms.py:14 app/auth/routes.py:30
+#: app/auth/forms.py:14 app/auth/routes.py:30 app/templates/auth/login.html:5
 msgid "Sign In"
 msgstr ""
 
@@ -59,6 +59,7 @@ msgid "Repeat Password"
 msgstr ""
 
 #: app/auth/forms.py:23 app/auth/routes.py:51
+#: app/templates/auth/register.html:5
 msgid "Register"
 msgstr ""
 
@@ -86,7 +87,7 @@ msgstr ""
 msgid "Check your email for the instructions to reset your password"
 msgstr ""
 
-#: app/auth/routes.py:68
+#: app/auth/routes.py:68 app/templates/auth/reset_password_request.html:5
 msgid "Reset Password"
 msgstr ""
 
@@ -106,7 +107,7 @@ msgstr ""
 msgid "Say something"
 msgstr ""
 
-#: app/main/forms.py:38 app/main/routes.py:172
+#: app/main/forms.py:38 app/main/routes.py:211
 msgid "Search"
 msgstr ""
 
@@ -118,58 +119,213 @@ msgstr ""
 msgid "Your post is now live!"
 msgstr ""
 
-#: app/main/routes.py:52
+#: app/main/routes.py:52 app/templates/base.html:30
 msgid "Home"
 msgstr ""
 
-#: app/main/routes.py:69
+#: app/main/routes.py:64
+msgid "Save"
+msgstr "محفوظ کریں"
+
+#: app/main/routes.py:73
+msgid "Your post has been updated."
+msgstr "آپ کی پوسٹ میں تبدیلی محفوظ کر دی گئی ہے۔"
+
+#: app/main/routes.py:77 app/templates/edit_post.html:5
+msgid "Edit Post"
+msgstr "پوسٹ میں ترمیم کریں"
+
+#: app/main/routes.py:90
+msgid "Your post has been deleted."
+msgstr "آپ کی پوسٹ حذف کر دی گئی ہے۔"
+
+#: app/main/routes.py:92 app/templates/delete_post.html:4
+msgid "Delete Post"
+msgstr "پوسٹ حذف کریں"
+
+#: app/main/routes.py:108 app/templates/base.html:33
 msgid "Explore"
 msgstr ""
 
-#: app/main/routes.py:100
+#: app/main/routes.py:139
 msgid "Your changes have been saved."
 msgstr ""
 
-#: app/main/routes.py:105
+#: app/main/routes.py:144 app/templates/edit_profile.html:5
 msgid "Edit Profile"
 msgstr ""
 
-#: app/main/routes.py:117 app/main/routes.py:138
+#: app/main/routes.py:156 app/main/routes.py:177
 #, python-format
 msgid "User %(username)s not found."
 msgstr ""
 
-#: app/main/routes.py:120
+#: app/main/routes.py:159
 msgid "You cannot follow yourself!"
 msgstr ""
 
-#: app/main/routes.py:124
+#: app/main/routes.py:163
 #, python-format
 msgid "You are following %(username)s!"
 msgstr ""
 
-#: app/main/routes.py:141
+#: app/main/routes.py:180
 msgid "You cannot unfollow yourself!"
 msgstr ""
 
-#: app/main/routes.py:145
+#: app/main/routes.py:184
 #, python-format
 msgid "You are not following %(username)s."
 msgstr ""
 
-#: app/main/routes.py:205
+#: app/main/routes.py:244
 msgid "Your message has been sent."
 msgstr ""
 
-#: app/main/routes.py:207
+#: app/main/routes.py:246
 msgid "Send Message"
 msgstr ""
 
-#: app/main/routes.py:247
+#: app/main/routes.py:286
 msgid "An export task is currently in progress"
 msgstr ""
 
-#: app/main/routes.py:249
+#: app/main/routes.py:288
 msgid "Exporting posts..."
+msgstr ""
+
+#: app/templates/_post.html:14
+#, python-format
+msgid "%(username)s&nbsp;said %(when)s"
+msgstr ""
+
+#: app/templates/_post.html:20
+msgid "Edit"
+msgstr "ترمیم کریں"
+
+#: app/templates/_post.html:21 app/templates/delete_post.html:14
+msgid "Delete"
+msgstr "حذف کریں"
+
+#: app/templates/_post.html:31
+msgid "Translate"
+msgstr ""
+
+#: app/templates/base.html:9
+msgid "Welcome to Microblog"
+msgstr ""
+
+#: app/templates/base.html:39
+msgid "Login"
+msgstr ""
+
+#: app/templates/base.html:43
+msgid "Profile"
+msgstr ""
+
+#: app/templates/base.html:46
+msgid "Logout"
+msgstr ""
+
+#: app/templates/base.html:51 app/templates/messages.html:4
+msgid "Messages"
+msgstr ""
+
+#: app/templates/delete_post.html:6
+msgid "This will permanently delete your post. This cannot be undone."
+msgstr "اس سے آپ کی پوسٹ مستقل طور پر حذف ہو جائے گی۔ اسے واپس نہیں لایا جا سکتا۔"
+
+#: app/templates/delete_post.html:15 app/templates/edit_post.html:10
+msgid "Cancel"
+msgstr "منسوخ کریں"
+
+#: app/templates/index.html:5
+#, python-format
+msgid "Hi, %(username)s!"
+msgstr ""
+
+#: app/templates/index.html:16 app/templates/search.html:12
+#: app/templates/user.html:56
+msgid "Newer posts"
+msgstr ""
+
+#: app/templates/index.html:21 app/templates/search.html:17
+#: app/templates/user.html:61
+msgid "Older posts"
+msgstr ""
+
+#: app/templates/messages.html:12
+msgid "Newer messages"
+msgstr ""
+
+#: app/templates/messages.html:17
+msgid "Older messages"
+msgstr ""
+
+#: app/templates/search.html:4
+msgid "Search Results"
+msgstr ""
+
+#: app/templates/send_message.html:5
+#, python-format
+msgid "Send Message to %(recipient)s"
+msgstr ""
+
+#: app/templates/user.html:8
+msgid "User"
+msgstr ""
+
+#: app/templates/user.html:11 app/templates/user_popup.html:7
+msgid "Last seen on"
+msgstr ""
+
+#: app/templates/user.html:13 app/templates/user_popup.html:9
+#, python-format
+msgid "%(count)d followers"
+msgstr ""
+
+#: app/templates/user.html:13 app/templates/user_popup.html:9
+#, python-format
+msgid "%(count)d following"
+msgstr ""
+
+#: app/templates/user.html:15
+msgid "Edit your profile"
+msgstr ""
+
+#: app/templates/user.html:19
+msgid "Export your posts"
+msgstr ""
+
+#: app/templates/user.html:27 app/templates/user_popup.html:15
+msgid "Follow"
+msgstr ""
+
+#: app/templates/user.html:34 app/templates/user_popup.html:22
+msgid "Unfollow"
+msgstr ""
+
+#: app/templates/user.html:42
+msgid "Send private message"
+msgstr ""
+
+#: app/templates/auth/login.html:7
+msgid "New User?"
+msgstr ""
+
+#: app/templates/auth/login.html:7
+msgid "Click to Register!"
+msgstr ""
+
+#: app/templates/auth/login.html:9
+msgid "Forgot Your Password?"
+msgstr ""
+
+#: app/templates/auth/login.html:10
+msgid "Click to Reset It"
+msgstr ""
+
+#: app/templates/auth/reset_password.html:5
+msgid "Reset Your Password"
 msgstr ""
 
