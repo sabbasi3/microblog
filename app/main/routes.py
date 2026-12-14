@@ -77,6 +77,22 @@ def edit_post(post_id):
     return render_template('edit_post.html', title=_('Edit Post'), form=form)
 
 
+@bp.route('/post/<int:post_id>/delete', methods=['GET', 'POST'])
+@login_required
+def delete_post(post_id):
+    post = db.get_or_404(Post, post_id)
+    if post.user_id != current_user.id:
+        abort(403)
+    form = EmptyForm()
+    if form.validate_on_submit():
+        db.session.delete(post)
+        db.session.commit()
+        flash(_('Your post has been deleted.'))
+        return redirect(url_for('main.user', username=current_user.username))
+    return render_template('delete_post.html', title=_('Delete Post'),
+                           post=post, form=form)
+
+
 @bp.route('/explore')
 @login_required
 def explore():

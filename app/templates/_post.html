@@ -18,6 +18,7 @@
             {% if current_user.is_authenticated and current_user.id == post.user_id %}
             <div class="mt-2">
                 <a href="{{ url_for('main.edit_post', post_id=post.id) }}">{{ _('Edit') }}</a>
+                <a class="ms-2 text-danger" href="{{ url_for('main.delete_post', post_id=post.id) }}">{{ _('Delete') }}</a>
             </div>
             {% endif %}
             {% if post.language and post.language != g.locale %}

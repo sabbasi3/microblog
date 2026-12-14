@@ -135,6 +135,7 @@ class PostManagementCase(DatabaseTestCase):
         db.session.commit()
         self.post_id = self.post.id
         self.edit_url = f'/post/{self.post_id}/edit'
+        self.delete_url = f'/post/{self.post_id}/delete'
         self.client = self.app.test_client()
         self.login(self.owner)
 
@@ -218,25 +219,64 @@ class PostManagementCase(DatabaseTestCase):
         db.session.expire_all()
         self.assertEqual((self.post.body, self.post.language), ('123', ''))
 
-    def test_edit_authorization_missing_posts_and_methods(self):
-        self.login(self.other)
-        for method in ('get', 'post'):
-            response = getattr(self.client, method)(self.edit_url,
-                                                    data={'post': 'Changed'})
-            self.assertEqual(response.status_code, 403)
-            self.assertNotIn(b'Original post', response.data)
-            self.assertEqual(getattr(self.client, method)(
-                '/post/999999/edit').status_code, 404)
-        self.logout()
-        for method in ('get', 'post'):
-            response = getattr(self.client, method)(self.edit_url,
-                                                    data={'post': 'Changed'})
-            self.assertEqual(response.status_code, 302)
-            self.assertIn('/auth/login', response.location)
-        self.login(self.owner)
-        self.assertEqual(self.client.put(self.edit_url).status_code, 405)
+    def test_management_authorization_missing_posts_and_methods(self):
+        for action in ('edit', 'delete'):
+            url = f'/post/{self.post_id}/{action}'
+            with self.subTest(action=action):
+                self.login(self.other)
+                for method in ('get', 'post'):
+                    response = getattr(self.client, method)(
+                        url, data={'post': 'Changed'})
+                    self.assertEqual(response.status_code, 403)
+                    self.assertNotIn(b'Original post', response.data)
+                    self.assertEqual(getattr(self.client, method)(
+                        f'/post/999999/{action}').status_code, 404)
+                self.logout()
+                for method in ('get', 'post'):
+                    response = getattr(self.client, method)(
+                        url, data={'post': 'Changed'})
+                    self.assertEqual(response.status_code, 302)
+                    self.assertIn('/auth/login', response.location)
+                self.login(self.owner)
+                for method in ('put', 'patch', 'delete'):
+                    self.assertEqual(
+                        getattr(self.client, method)(url).status_code, 405)
         db.session.expire_all()
         self.assertEqual(self.post.body, 'Original post')
+
+    def test_delete_confirmation_cancel_and_success(self):
+        response = self.client.get(self.delete_url)
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(b'Original post', response.data)
+        self.assertIn(b'permanently delete', response.data)
+        self.assertIn(b'href="/user/owner">Cancel</a>', response.data)
+        self.client.get('/explore')
+        self.assertIsNotNone(db.session.get(Post, self.post_id))
+        token = self.csrf_token(self.delete_url)
+        response = self.client.post(self.delete_url, data={
+            'csrf_token': token, 'post_id': self.other_post.id})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(response.location, '/user/owner')
+        db.session.expire_all()
+        self.assertIsNone(db.session.get(Post, self.post_id))
+        self.assertIsNotNone(db.session.get(Post, self.other_post.id))
+        self.assertEqual(self.owner.posts_count(), 0)
+        self.assertEqual(self.other.posts_count(), 1)
+        for method in ('get', 'post'):
+            self.assertEqual(
+                getattr(self.client, method)(self.delete_url).status_code, 404)
+
+    def test_delete_csrf_errors_do_not_remove_post(self):
+        for token in (None, 'tampered'):
+            with self.subTest(token=token):
+                self.csrf_token(self.delete_url)
+                data = {} if token is None else {'csrf_token': token}
+                response = self.client.post(self.delete_url, data=data)
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(b'alert alert-danger', response.data)
+                self.assertIn(b'CSRF', response.data)
+                self.assertNotIn(b'Your post has been deleted.', response.data)
+                self.assertIsNotNone(db.session.get(Post, self.post_id))
 
 
 class DatabaseIsolationCase(unittest.TestCase):
