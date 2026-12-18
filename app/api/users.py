@@ -42,7 +42,7 @@ def get_following(id):
 
 @bp.route('/users', methods=['POST'])
 def create_user():
-    data = request.get_json()
+    data = request.get_json(silent=True) or {}
     if 'username' not in data or 'email' not in data or 'password' not in data:
         return bad_request('must include username, email and password fields')
     if db.session.scalar(sa.select(User).where(
