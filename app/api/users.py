@@ -75,3 +75,17 @@ def update_user(id):
     user.from_dict(data, new_user=False)
     db.session.commit()
     return user.to_dict()
+
+@bp.route('/users/<int:id>/posts', methods=['GET'])
+def get_user_posts(id):
+    user = db.get_or_404(User, id)
+    page = request.args.get('page', 1, type=int)
+    per_page = request.args.get('per_page', 10, type=int)
+    query = user.posts.select().order_by(sa.desc('timestamp'))
+    posts = db.paginate(query, page=page, per_page=per_page, error_out=False)
+    return {
+        'items': [{'id': p.id, 'body': p.body,
+                   'timestamp': p.timestamp.isoformat() + 'Z'}
+                  for p in posts.items],
+        'total': posts.total,
+    }
