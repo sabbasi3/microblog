@@ -8,6 +8,12 @@ from app.api.errors import bad_request
 from flask import abort
 from app.api.auth import token_auth
 
+
+def _pagination_args():
+    page = request.args.get('page', 1, type=int)
+    per_page = min(request.args.get('per_page', 10, type=int), 100)
+    return page, per_page
+
 @bp.route('/users/<int:id>', methods=['GET'])
 @token_auth.login_required
 def get_user(id):
@@ -16,8 +22,7 @@ def get_user(id):
 @bp.route('/users', methods=['GET'])
 @token_auth.login_required
 def get_users():
-    page = request.args.get('page', 1, type=int)
-    per_page = min(request.args.get('per_page', 10, type=int), 100)
+    page, per_page = _pagination_args()
     return User.to_collection_dict(sa.select(User), page, per_page,
                                    'api.get_users')
 
@@ -25,8 +30,7 @@ def get_users():
 @token_auth.login_required
 def get_followers(id):
     user = db.get_or_404(User, id)
-    page = request.args.get('page', 1, type=int)
-    per_page = min(request.args.get('per_page', 10, type=int), 100)
+    page, per_page = _pagination_args()
     return User.to_collection_dict(user.followers.select(), page, per_page,
                                    'api.get_followers', id=id)
 
@@ -35,8 +39,7 @@ def get_followers(id):
 @token_auth.login_required
 def get_following(id):
     user = db.get_or_404(User, id)
-    page = request.args.get('page', 1, type=int)
-    per_page = min(request.args.get('per_page', 10, type=int), 100)
+    page, per_page = _pagination_args()
     return User.to_collection_dict(user.following.select(), page, per_page,
                                    'api.get_following', id=id)
 
