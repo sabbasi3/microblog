@@ -2,7 +2,9 @@
 # Copied from github/gh-aw .github/workflows/mattpocock-skills-reviewer.md @ 2a105ad (MIT), sharing
 # ponytail's shared/ imports. Our changes: removed `request-continuation` and the prompt sentence
 # that calls it (not in gh-aw v1.2.2); removed `private: true`; model claude-sonnet-5 (was
-# router/economy); dropped shared/otlp.md (gh-aw's own Sentry/Grafana telemetry).
+# router/economy); dropped shared/otlp.md (gh-aw's own Sentry/Grafana telemetry); reviews limited to
+# COMMENT/REQUEST_CHANGES (GitHub blocks Actions approvals); one line asking for tests on bug fixes
+# and new behavior.
 # microblog: copilot-requests: none (personal repo; Copilot runs on the COPILOT_GITHUB_TOKEN secret).
 cache:
   key: pr-prefetch-v2-${{ github.event.pull_request.number || github.event.issue.number || (fromJSON(github.event.inputs.aw_context || github.event.client_payload.aw_context || '{}').item_type == 'pull_request' && fromJSON(github.event.inputs.aw_context || github.event.client_payload.aw_context || '{}').item_number) }}-${{ github.event.pull_request.head.sha || 'unknown' }}-${{ github.run_id }}-${{ github.run_attempt }}
@@ -64,6 +66,7 @@ safe-outputs:
     run-success: 🧠 [{workflow_name}]({run_url}) has completed the skills-based review. ✅
   submit-pull-request-review:
     max: 1
+    allowed-events: [COMMENT, REQUEST_CHANGES]
 skills:
 - mattpocock/skills/diagnosing-bugs@4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
 - mattpocock/skills/tdd@4ae2317ddb22b046e26455e4f9c9b3aaaf62212d
@@ -85,7 +88,7 @@ Review the PR with the best-fit engineering skills and publish only focused, act
 
 ## Completion Contract
 
-A completed review is successful with `APPROVE`, `COMMENT`, or `REQUEST_CHANGES`. Author changes requested by the review are follow-up work, not an incomplete review.
+A completed review is successful with `COMMENT` or `REQUEST_CHANGES`. Author changes requested by the review are follow-up work, not an incomplete review.
 
 Follow Steps 1-6 below for data, skill selection, and safe-output payloads. After queuing the required inline comments and exactly one overall review, finish normally; no extra terminal signal is needed. The `safeoutputs` CLI queues outputs for later publication; a successful CLI call is not proof of GitHub publication. Publication failures must remain failures.
 
@@ -157,7 +160,7 @@ Load `review-publication` before queuing comments. Post no more than 10 inline c
 
 ### Step 6: Submit the Overall Review
 
-Use `review-publication` to submit exactly one overall review after queuing required comments. Choose `APPROVE`, `COMMENT`, or `REQUEST_CHANGES` based on findings.
+Use `review-publication` to submit exactly one overall review after queuing required comments. Choose `COMMENT` or `REQUEST_CHANGES` based on findings; never `APPROVE`.
 
 
 ### Step 7: Post a Summary Comment (optional)
@@ -245,6 +248,8 @@ Focus on Step 3's high-impact files. For each finding, identify its changed line
 - `/improve-codebase-architecture`: check module depth, domain language, and simplification opportunities.
 - `/grill-with-docs`: check terminology, the PR explanation, and whether context docs or an ADR need updating.
 
+When a PR fixes a bug or adds behavior and changes no test file, flag the missing test on the changed line and name the case it should cover, whichever skills were selected.
+
 ## skill: `review-publication`
 ---
 description: Format and submit inline comments and one overall pull request review.
@@ -263,4 +268,4 @@ Submit exactly one overall review using the same JSON/shell rules:
 printf '%s' '{"pull_request_number":123,"event":"COMMENT","body":"Review summary"}' | safeoutputs submit_pull_request_review .
 ```
 
-Use `APPROVE` only for solid changes with minor suggestions, `REQUEST_CHANGES` for important issues, and `COMMENT` for observations. Keep the visible review summary brief with details collapsed. Submit approvals before any optional `create_check_run`, and create a check only when its success summary is useful.
+Use `REQUEST_CHANGES` for important issues and `COMMENT` otherwise, including for solid changes with no findings. Never use `APPROVE`: GitHub blocks Actions from approving pull requests. Keep the visible review summary brief with details collapsed. Submit approvals before any optional `create_check_run`, and create a check only when its success summary is useful.
